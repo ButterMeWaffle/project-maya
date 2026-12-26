@@ -1,3 +1,7 @@
+> **Unofficial branch** of [Project Maya](https://github.com/mw00/project-maya): v1.2.43 with a few extra NemoChonk Nano
+> options for several NVIDIA GPUs. Build and settings: [docs/NEMOCHONK_FAST.md](docs/NEMOCHONK_FAST.md).
+> *Mistral 5 Nano engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya*
+
 <p align="center">English | <a href="README.ja.md">日本語</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.pt-BR.md">Português</a></p>
 
 <p align="center"><img src="assets/maya-logo.png" width="128" alt="Maya logo"></p>

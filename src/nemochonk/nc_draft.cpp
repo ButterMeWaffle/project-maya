@@ -2366,7 +2366,12 @@ void spec_decoder::finish_nucleus(const std::vector<top_nucleus> & nucs) {
             return write_token(nullptr, at, s_.think_end, /*lp_done=*/true);
         }
         int32_t tok = -1;
-        if (!s_.smp->sample_nucleus(tn, tok) || tok < 0) {
+        if (s_.smp->plain_greedy()) {
+            tok = tn.ok && tn.n > 0 ? tn.top[0].id : -1;
+        } else if (!s_.smp->sample_nucleus(tn, tok)) {
+            tok = -1;
+        }
+        if (tok < 0) {
             throw error("decode: nucleus summary did not cover the target distribution");
         }
         return write_token(nullptr, at, tok, /*lp_done=*/true);
@@ -2512,6 +2517,18 @@ void spec_decoder::run_planned() {
 // the same choice as run_planned() makes for its append (argmax first, then the nucleus summary)
 bool spec_decoder::nucleus_request(int32_t & top_k, float & top_p, float & min_p) const {
     const bool use_argmax = s_.be->info().fast_greedy_argmax && s_.smp->plain_greedy() && !s_.want_lp && !s_.shape;
+    // MAYA_NC_BATCH_GREEDY=1: a plain greedy row in a batched step asks for the summary too (its first entry is the
+    // row's largest logit, the lowest id on a tie: the CPU argmax) instead of a copy and a scan of the whole row
+    static const bool batch_greedy = [] {
+        const char * e = std::getenv("MAYA_NC_BATCH_GREEDY");
+        return e && *e && std::atoi(e) == 1;
+    }();
+    if (use_argmax && batch_greedy) {
+        top_k = 1;
+        top_p = 1.0f;
+        min_p = 0.0f;
+        return true;
+    }
     if (use_argmax || s_.want_lp || s_.shape || !s_.smp->nucleus_eligible()) {
         return false;
     }
