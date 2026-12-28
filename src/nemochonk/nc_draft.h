@@ -409,6 +409,15 @@ class draft_policy {
     double mtp_ms_ema_  = 0.0;
     double mtp_n_       = 0.0;
 
+    // Bounded MTP lockout cooldown with periodic re-probe bursts so a brief hard-entropy
+    // segment recovers quickly while genuinely unprofitable hardware backs off cleanly.
+    bool   mtp_locked_      = false;
+    double mtp_lock_until_  = 0.0;
+    int    mtp_lock_streak_ = 0;
+    int    mtp_probe_left_  = 0;
+    double mtp_probe_tok_   = 0.0;
+    double mtp_probe_ms_    = 0.0;
+
     // Conditional per-position acceptance P(pos i holds | pos 0..i-1 held).
     double pos_kept_[kOddsPos]  = {};
     double pos_tried_[kOddsPos] = {};
@@ -553,10 +562,13 @@ class spec_decoder {
     bool         prepare_split(draft_chain & ask);
     const plan & prepare_join(draft_chain & ask, double draft_ms);
     void         set_mtp_ask_cap(int32_t n) { mtp_ask_cap_ = n; }
+    // set_round_min(n): the following plans offer at least n drafts whatever their confidence, as spec_n_min does
+    // for a whole request (0: the request's own setting alone).
+    void         set_round_min(int32_t n) { round_min_ = n; }
     void         trim_plan(size_t k);
     void         plan_keep_p(std::vector<float> & out) const;
     size_t       plan_drafts() const { return prop_.tokens.size(); }
-    size_t       plan_free() const { return std::min(prop_.tokens.size(), (size_t) std::max(0, dp_.n_min)); }
+    size_t       plan_free() const { return std::min(prop_.tokens.size(), (size_t) std::max(0, n_min_now())); }
 
     // After the last round, also after a halt: brings the sequence to the prompt and everything written but the
     // last token, and frees the restore point. Not after an exception: abandon() then frees what it can.
@@ -613,6 +625,8 @@ class spec_decoder {
     const plan & prepare_plan();
     prep         pq_;
     int32_t      row_cap_     = 0;  // batched drafting: inputs of one plan at most (0: no cap)
+    int32_t      round_min_   = 0;  // set_round_min
+    int32_t      n_min_now() const { return std::max(dp_.n_min, round_min_); }
     int32_t      mtp_ask_cap_ = 0;  // ... and drafts the head is asked for at most (0: no cap of its own)
 
     decode_setup s_;

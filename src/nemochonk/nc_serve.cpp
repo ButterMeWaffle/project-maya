@@ -1663,6 +1663,7 @@ struct serve_session::impl {
         c.keep_max      = o.keep_max;
         c.keep_bytes    = o.keep_bytes;
         c.keep_min      = o.keep_min;
+        c.cut_min       = o.cut_min;
         c.keep_points   = o.keep_points;
         c.file          = keep_file ? o.keep_file : std::string();
         c.key           = keep_file ? o.keep_key : std::string();
@@ -3199,7 +3200,7 @@ struct serve_session::impl {
             s.dec->set_no_draft(false);
             s.dec->set_round_cap(round_cap);
             s.dec->set_row_cap(0);  // (a round of its own again after batched drafting: no share of a step's rows)
-            s.dec->set_mtp_ask_cap(0);
+            s.dec->set_mtp_ask_cap(0); s.dec->set_round_min(0);
             s.dec->round();
         }
         if (s.dec->done()) {
@@ -3376,7 +3377,7 @@ struct serve_session::impl {
         }
         s.dec->set_no_draft(true);
         s.dec->set_row_cap(0);
-        s.dec->set_mtp_ask_cap(0);
+        s.dec->set_mtp_ask_cap(0); s.dec->set_round_min(0);
         const spec_decoder::plan & p = s.dec->prepare();
         if (p.input.size() == 1 && p.logits == logits_mode::last && !p.verify_window) {
             tok = p.input[0];
@@ -3403,6 +3404,9 @@ struct serve_session::impl {
     // MAYA_NC_BATCH_FIT_CONVS=1: the fit's cost of a row from steps of one conversation count (bd_rows_ms::line_convs)
     const bool bd_fit_convs = [] { const char * e = std::getenv("MAYA_NC_BATCH_FIT_CONVS"); return e && e[0] == '1' && !e[1]; }();
     int        bd_last_convs = 0;
+    // MAYA_NC_BATCH_DRAFTS=n (1..7, unset: by confidence and measured cost): every conversation of a batched-drafting
+    // round offers exactly n drafts, as far as the step's rows go
+    const int  bd_fixed = [] { const char * e = std::getenv("MAYA_NC_BATCH_DRAFTS"); return e ? std::clamp(std::atoi(e), 0, 7) : 0; }();
     // MAYA_NC_BATCH_DRAFT_STATS=1: the batched steps by their rows (count, time) and the batched drafts, a line when a
     // request ends
     const bool bd_stats = [] { const char * e = std::getenv("MAYA_NC_BATCH_DRAFT_STATS"); return e && e[0] == '1' && !e[1]; }();
@@ -3516,8 +3520,9 @@ struct serve_session::impl {
             bd_own_step(s, [&] {
                 s.dec->set_no_draft(false);
                 s.dec->set_round_cap(-1);
-                s.dec->set_row_cap(each);
-                s.dec->set_mtp_ask_cap(depth);
+                s.dec->set_row_cap(bd_fixed > 0 ? std::min(each, bd_fixed + 1) : each);
+                s.dec->set_mtp_ask_cap(bd_fixed > 0 ? bd_fixed : depth);
+                s.dec->set_round_min(bd_fixed);
                 asked = s.dec->prepare_split(c);
             });
             if (s.rid >= 0 && s.dec && asked) {

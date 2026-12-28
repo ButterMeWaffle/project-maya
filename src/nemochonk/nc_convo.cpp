@@ -267,6 +267,7 @@ struct convo::impl {
     uint64_t             pts_bytes = 0;
     bool                 pinned    = false;
     int64_t              written_n = 0;
+    uint64_t             live_used = 0;  // the pool's clock at the live conversation's last prompt
     std::vector<int64_t> plan_roots;  // the root points planned for the read in flight
     std::vector<int64_t> plan_prot;   // its len - 1 and last-turn points
 
@@ -650,6 +651,7 @@ struct convo::impl {
         plan_roots.clear();
         plan_prot.clear();
         written_n = 0;
+        live_used = ++tick;
         get_seq();
         if (!live.empty()) {
             be.seq_idx_restore(seq);   // admission - this conversation's index rows back in VRAM (never refuses)
@@ -736,8 +738,16 @@ struct convo::impl {
                 pinned = false;  // PAUSE keep's follow-up: it goes on past the root (a prompt that only shares the
                                  // root is another conversation, and the pinned one is set aside below)
             }
-            if (keep_on && r_live < (int64_t) live.size() &&
-                (pinned || ((int64_t) live.size() - r_live >= o.keep_min && o.keep_max > 0))) {
+            // the prompt goes on from this conversation, near its end (an edited or repeated last turn): the few inputs
+            // it drops are not worth a copy of the whole state. A prompt that only shares the start still leaves a copy
+            const int64_t n_live  = (int64_t) live.size();
+            const int64_t cut     = n_live - r_live;
+            const bool    cut_off = !pinned && r_live > 0 && cut < o.cut_min && cut < n_live / 8;
+            if (cut_off && cut >= o.keep_min && keep_on) {
+                say(fmt("maya-nemochonk: slots: goes on at %lld of %lld tokens without a copy", (long long) r_live,
+                        (long long) n_live));
+            }
+            if (keep_on && cut > 0 && !cut_off && (pinned || (cut >= o.keep_min && o.keep_max > 0))) {
                 set_aside(r_live == 0);  // a copy, unless nothing of it is reused
                 pinned = false;          // (the copy holds the pin)
                 r_live = reach(live, live_positions(), ids, &at_live, picture_reuse_cap(live_pics, pics));
@@ -1023,30 +1033,19 @@ struct convo::impl {
         if (o.file.empty() || !io) {
             return;
         }
-        if (steer_key != 0) {  // (a steered conversation is not written: its setting is not recorded in the file)
+        if (steer_key != 0 && !pool->shared) {  // (not written: its setting is not recorded in the file)
             say("maya-nemochonk: slots: the conversation is steered: nothing is written to the file");
             return;
         }
-        std::vector<kept_conv> all;
-        if (!live.empty() && seq >= 0 && live_pics.empty()) {
-            kept_conv c;
-            try {
-                c.hist = live;
-                be.seq_write(seq, c.state);
-                for (const point & p : pts) {
-                    kept_point k;
-                    k.pos  = p.pos;
-                    k.root = p.root;
-                    be.rp_write(p.id, k.bytes);
-                    c.pts.push_back(std::move(k));
-                }
-                c.used   = ++tick;
-                c.pinned = pinned;  // (PAUSE keep's pin, as the record says; a reader ignores it)
-                all.push_back(std::move(c));
-            } catch (const std::exception & e) {
-                say(std::string("maya-nemochonk: slots: the live conversation could not be written: ") + e.what());
+        // the live conversations: this one, or with a shared pool every slot's, the last used first
+        std::vector<impl *> alive;
+        for (impl * p : pool->peers) {
+            if ((p == this || pool->shared) && !p->live.empty() && p->seq >= 0 && p->live_pics.empty() &&
+                p->steer_key == 0) {
+                alive.push_back(p);
             }
         }
+        std::sort(alive.begin(), alive.end(), [](const impl * a, const impl * b) { return a->live_used > b->live_used; });
         std::vector<size_t> order;
         for (size_t i = 0; i < kept.size(); ++i) {
             order.push_back(i);
@@ -1079,7 +1078,24 @@ struct convo::impl {
             n_tok += c.hist.size();
             recs.push_back(std::move(r));
         };
-        for (const kept_conv & c : all) {
+        for (impl * p : alive) {  // (one at a time: each is a copy of its whole state)
+            kept_conv c;
+            try {
+                c.hist = p->live;
+                p->be.seq_write(p->seq, c.state);
+                for (const point & q : p->pts) {
+                    kept_point k;
+                    k.pos  = q.pos;
+                    k.root = q.root;
+                    p->be.rp_write(q.id, k.bytes);
+                    c.pts.push_back(std::move(k));
+                }
+            } catch (const std::exception & e) {
+                say(std::string("maya-nemochonk: slots: a live conversation could not be written: ") + e.what());
+                continue;
+            }
+            c.used   = ++tick;
+            c.pinned = p->pinned;  // (PAUSE keep's pin, as the record says; a reader ignores it)
             add(c);
         }
         for (size_t i : order) {
@@ -1464,6 +1480,7 @@ int64_t convo::prepare_shared(const std::vector<int32_t> & ids, const convo_mark
     P.plan_roots.clear();
     P.plan_prot.clear();
     P.written_n = 0;
+    P.live_used = ++P.tick;
     P.get_seq();
     for (auto & q : P.pts) {
         q.prot = false;

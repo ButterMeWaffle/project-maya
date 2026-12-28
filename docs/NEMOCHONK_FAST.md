@@ -2,16 +2,19 @@
 
 *Mistral 5 Nano engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya*
 
-An unofficial branch of Project Maya: v1.2.43 plus the last NemoChonk Nano options ButterMeWaffle runs every day, in one
-commit. The engine is Project Maya's, and most of this work is already in it (the last six pull requests shipped in
-v1.2.43). What this branch adds is small:
+An unofficial branch of Project Maya: v1.2.45 plus the last NemoChonk Nano options ButterMeWaffle runs every day. The
+engine is Project Maya's, and most of this work is already in it. What this branch adds is small:
 
 - in open pull requests: `MAYA_NC_ROUTER_BF16` (#2274), `MAYA_NC_RP_PINNED` and `MAYA_NC_FOLLOWUP_BATCH` (#2275),
-  `MAYA_NC_MTP_LAZY` and `MAYA_NC_MTP_HEAD_ROWS` (#2276), `MAYA_NC_BATCH_FIT_CONVS` (#2283);
+  `MAYA_NC_MTP_LAZY` and `MAYA_NC_MTP_HEAD_ROWS` (#2276), `MAYA_NC_IDX_STRIPE_GATHER` (#2316), and a fix that saves every
+  open conversation at a stop, not only the first slot's (#2354);
+- not sent yet: `MAYA_NC_BATCH_DRAFTS` (a fixed number of drafts while several conversations write),
+  `MAYA_NC_SLOT_CUT_MIN` (no second copy of a conversation when only its end changes) and a repair of tool calls whose
+  JSON leaves a list open;
 - not sent, because they showed little or no gain on their own: `MAYA_NC_BATCH_GREEDY` (helps at temperature 0 only),
   `MAYA_NC_AR_PUSH1_ROWS` and `MAYA_NC_IDX_SPREAD`.
 
-**Use upstream if it already has what you need.** The other settings in the file here exist in v1.2.43 too, though
+**Use upstream if it already has what you need.** The other settings in the file here exist in v1.2.45 too, though
 I have not run them on it without the options above. Once they are upstream, this branch stays up but is no longer maintained.
 
 Nothing in the code is tied to one card or to three of them; most of the changes are for tensor parallel (one model split
@@ -75,7 +78,7 @@ the engine kept 8,192 recent rows of K/V a conversation in VRAM instead of 24,57
 | after steps 1 and 2 | 98.65% |
 
 All three were measured with `MAYA_NC_PREFILL_AR_I8=0`, on this branch's older version (v1.2.35). It was not measured again
-after the move to v1.2.43.
+after the moves to v1.2.43 and v1.2.45.
 
 ## 3. Run
 
@@ -106,13 +109,16 @@ Project Maya ships nearly all of these off, so they have to be set; [SETTINGS.md
 | `MAYA_NC_UPLOAD_THREADS`, `PREFAULT=16`, `UNMAP_BG`, `SEQ_PREALLOC` | faster start: about 10 s instead of 30 s with the model file in the page cache |
 | `MAYA_NC_BATCH_MERGE`, `BATCH_GRAPH`, `BATCH_GRAPH_WIN`, `GDP_MERGE`, `MTP_LAZY` | conversations that write at the same time share one step, replayed as a CUDA graph |
 | `MAYA_NC_BATCH_DRAFT=mtp`, `PAR_DRAFT_MAX=1`, `MTP_HEAD_ROWS`, `BATCH_FIT_CONVS`, `LOOKUP_JSON` | all of them draft in that step |
+| `MAYA_NC_BATCH_DRAFTS=1` | each of them offers exactly one draft a round: 5 to 17% faster with four conversations than by confidence |
+| `MAYA_NC_PREFILL_INTERLEAVE=0,1,25` | the others keep writing while a long prompt is read |
 | `MAYA_NC_BF16_TC_ROWS`, `MOE_FAST=2`, `ROUTER_BF16`, `AR_PUSH1_ROWS=8` | faster steps of up to 8 tokens; the last bits can change |
 | `MAYA_NC_MTP_DRAFT_VOCAB=65536` | drafts are picked from 65,536 likely tokens; the full model still checks every one |
 | `MAYA_NC_Q8_FLOAT=1` | needed for the Q8_0 matrices of step 2: activations stay FP32 |
 | `MAYA_NC_PREFILL_AR_I8=0` | prompt data is not rounded to 8 bits between the cards (slower, closer to the original) |
 | `MAYA_NC_KV_HOST_SHARED`, `KV_STAGE_ROWS`, `--kv-resident 24576` | streamed K/V: one copy in RAM, the recent part in VRAM |
-| `MAYA_NC_IDX_FAST`, `IDX_STRIPE`, `IDX_SPREAD` | the sparse index of long conversations is spread over the cards |
-| `MAYA_NC_PREFIX_SHARE`, `SLOT_KEEP`, `SLOT_FILE` | shared system prompts are read once; idle conversations are set aside and survive a restart |
+| `MAYA_NC_IDX_FAST`, `IDX_STRIPE`, `IDX_STRIPE_GATHER`, `IDX_SPREAD` | the sparse index of long conversations is spread over the cards |
+| `MAYA_NC_PREFIX_SHARE`, `SLOT_KEEP`, `SLOT_FILE`, `SLOT_CUT_MIN` | shared system prompts are read once; idle conversations are set aside and survive a restart |
+| `MAYA_ENGINE_QUIT_S=300` | a stop waits this long for the conversations to be saved; give `docker stop -t` more than that |
 | `MAYA_NC_HOST_ALLOC=nostall`, `RP_PINNED`, `FOLLOWUP_BATCH=8` | shorter pauses after a load and on short follow-ups |
 
 ## Known limits

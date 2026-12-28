@@ -24,6 +24,8 @@ DATA="${NC_DATA:-/data}"
 PORT="${NC_PORT:-8080}"
 PY=/opt/maya/.venv/bin/python
 mkdir -p "$DATA"
+# How long a stop waits for the engine to save its conversations is read by the server, not the engine.
+for kv in ${NC_ENV:-}; do case "$kv" in MAYA_ENGINE_QUIT_S=*) export "$kv";; esac; done
 
 # The Tekken tokenizer and chat template come out of the GGUF once, as Maya's setup step 6 does.
 TOK="$DATA/tokenizer"

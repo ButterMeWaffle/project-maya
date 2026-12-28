@@ -152,6 +152,7 @@ struct serve_options {
     bool                 keep_shared    = false; // --parallel: one list for every conversation, prefixes copied between them
     uint64_t             keep_bytes     = UINT64_MAX;  // the RAM they may hold together
     int64_t              keep_min       = 1024;  // the shortest conversation set aside (tokens)
+    int64_t              cut_min        = 0;     // a cut of fewer tokens than this (and 1/8 of it) makes no copy
     std::string          keep_file;              // where they are written at the end and read at the start ("": none)
     std::string          keep_key;               // the identity that file must carry (engine, model, settings)
     uint64_t             keep_file_bytes = UINT64_MAX;  // the most that file may hold

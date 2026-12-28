@@ -1287,6 +1287,7 @@ int run(int argc, char ** argv) {
     const bool     keep_on = env_i64_alias("MAYA_NC_SLOT_KEEP", "MAYA_Q4_SLOT_KEEP", 0, 1, 0) == 1;
     const int      keep_cap = (int) env_i64_alias("MAYA_NC_SLOT_CAP", "MAYA_Q4_SLOT_CAP", 0, 64, 4);
     const int64_t  keep_min = env_i64_alias("MAYA_NC_SLOT_MIN", "MAYA_Q4_SLOT_MIN", 1, INT32_MAX, 1024);
+    const int64_t  cut_min  = env_i64("MAYA_NC_SLOT_CUT_MIN", 0, INT32_MAX, 0);
     const int64_t  keep_mib = env_i64_alias("MAYA_NC_SLOT_MIB", "MAYA_Q4_SLOT_MIB", 0, INT64_C(1) << 40, 0);
     const int64_t  file_mib = env_i64_alias("MAYA_NC_SLOT_FILE_MIB", "MAYA_Q4_SLOT_FILE_MIB", 1, INT64_C(1) << 40, 16384);
     const int64_t  watchdog = env_i64("MAYA_Q4_WATCHDOG_S", 0, 7 * 86400, 1800);
@@ -1323,6 +1324,7 @@ int run(int argc, char ** argv) {
     so.keep_max = keep_on ? keep_cap : 0;
     so.keep_bytes = keep_mib > 0 ? (uint64_t) keep_mib << 20 : UINT64_MAX;
     so.keep_min = keep_min;
+    so.cut_min = cut_min;
     so.keep_points = keep_points;
     so.keep_shared = keep_shared;
     if (keep_on) {
@@ -1360,6 +1362,10 @@ int run(int argc, char ** argv) {
                          std::max(1, so.par_draft_max), std::max(1, so.par_draft_max) == 1 ? "" : "s",
                          std::max(1, so.par_draft_max) == 1 ? "s" : "", std::max(2, (int) bi.verify_window),
                          so.spec.c_str()));
+                if (const int64_t fixed = env_i64("MAYA_NC_BATCH_DRAFTS", 0, 7, 0); fixed > 0) {
+                    say(strf("maya-nemochonk: each of them offers exactly %lld draft(s) a round (MAYA_NC_BATCH_DRAFTS)",
+                             (long long) fixed));
+                }
             } else if (std::strcmp(bd, "0") != 0) {
                 say(std::string("maya-nemochonk: WARNING - MAYA_NC_BATCH_DRAFT=") + bd +
                     " is not a mode (mtp): batched drafting stays off");
@@ -1453,6 +1459,10 @@ int run(int argc, char ** argv) {
                  "MAYA_NC_SLOT_MIB=%lld MAYA_NC_SLOT_FILE=%s MAYA_NC_SLOT_FILE_MIB=%lld (state_io=%d)",
                  keep_cap, (long long) keep_min, (long long) keep_mib, keep_file.c_str(),
                  (long long) file_mib, be->state_io() ? 1 : 0));
+        if (cut_min > 0) {
+            say(strf("maya-nemochonk: env MAYA_NC_SLOT_CUT_MIN=%lld (a prompt that drops less of its conversation makes "
+                     "no copy of it)", (long long) cut_min));
+        }
     }
     try {
         nc::startup_phase("serve options set");

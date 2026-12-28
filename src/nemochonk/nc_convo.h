@@ -46,6 +46,9 @@ struct convo_options {
     int      keep_max      = 0;           // conversations set aside besides the live one (0: none, PAUSE keep's one)
     uint64_t keep_bytes    = UINT64_MAX;  // what they may hold together in RAM
     int64_t  keep_min      = 1024;        // the shortest conversation set aside (inputs)
+    int64_t  cut_min       = 0;           // MAYA_NC_SLOT_CUT_MIN: a conversation that a prompt goes on from is not
+                                          // copied first when the prompt drops fewer inputs of it than this, and less
+                                          // than 1/8 of it (0: keep_min alone decides)
     int      keep_points   = 0;           // restore points one set aside takes along (0: all of them)
     std::string file;                     // the kept conversations' file ("" : none)
     std::string key;                      // the identity a file must carry

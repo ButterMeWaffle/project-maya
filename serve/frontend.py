@@ -2298,24 +2298,110 @@ class NemoChonkRewriter:
             return self._close() + CALL_START + self.name
         return ""
 
+    @staticmethod
+    def _json_incomplete(b: str, sp: int, err: json.JSONDecodeError, final: bool) -> bool:
+        """True only when `b[sp:]` could still become valid JSON as more text streams in."""
+        if final:
+            return False
+        if err.pos >= len(b):
+            return True
+        if err.msg.startswith("Unterminated string"):
+            return True
+        tail = b[err.pos:]
+        if err.msg.startswith("Invalid \\"):
+            if tail == "\\":
+                return True
+            if tail.startswith("\\u") and len(tail) < 6 and all(c in "0123456789abcdefABCDEF" for c in tail[2:]):
+                return True
+            return False
+        if err.msg.startswith("Expecting value"):
+            t = tail.lstrip(" \t\r\n")
+            if not t:
+                return True
+            return any(lit.startswith(t) for lit in ("true", "false", "null", "-"))
+        return False
+
+    @staticmethod
+    def _close_lists(b: str, pos: int, final: bool) -> str | None:
+        """`b` starts with a call's arguments, which stop being JSON at `pos`. When all that is wrong is a list left
+        open at the `}` of its object (`{"a": ["x", "y"}`; the model writes that now and then), returns `b` with the
+        `]` put there; "" while the call has not ended yet; None when that is not it. A list that ends with a list is
+        left alone: `[[1, 2]}` can be `[[1, 2]]` or `[[1], 2]`."""
+        def open_list(s: str, at: int) -> bool:
+            return s[at:at + 1] == "}" and not s[:at].rstrip().endswith(("]", ",", "["))
+
+        if not open_list(b, pos):
+            return None
+        depth, in_str, esc, end = 0, False, False, -1
+        for k, c in enumerate(b):
+            if in_str:
+                if esc:
+                    esc = False
+                elif c == "\\":
+                    esc = True
+                elif c == '"':
+                    in_str = False
+            elif c == '"':
+                in_str = True
+            elif c in "{[":
+                if b.startswith(NC_CALL, k):
+                    end = k
+                    break
+                depth += 1
+            elif c in "}]":
+                depth -= 1
+                if depth == 0:
+                    end = k + 1
+                    break
+        if end < 0:
+            if not final:
+                return ""
+            end = len(b)
+        args = b[:end]
+        while True:
+            try:
+                ok = isinstance(json.loads(args, strict=False), dict)
+            except json.JSONDecodeError as err:
+                if not open_list(args, err.pos):
+                    return None
+                args = args[:err.pos] + "]" + args[err.pos:]
+                continue
+            except (ValueError, RecursionError):
+                return None
+            return args + b[end:] if ok else None
+
     def finish(self) -> str:
         rest, self.buf = self.buf, ""
-        if self.mode == "name":
-            self.mode = "text"
-            return self._close() + NC_CALL + self.name + rest
-        if self.mode == "call":
-            self.body += rest
-            out = self._stream(final=True)
-            if not self.streamed:
+        out = []
+        while True:
+            if self.mode == "name":
                 self.mode = "text"
-                return out + self._close() + NC_CALL + self.name + NC_ARGS + self.body
-            if self.st == "astr":
-                out += '"' + ARG_VAL_END
-            if self.st != "done":
-                out += CALL_END
-            self.mode = "text"
-            return out
-        return rest
+                out.append(self._close() + NC_CALL + self.name + rest)
+                break
+            if self.mode == "call":
+                if rest:
+                    self.body += rest
+                    rest = ""
+                snap = (self.name, self.body, self.sp, self.st, self.streamed)
+                out.append(self._stream(final=True))
+                if self.mode != "call" or (self.name, self.body, self.sp, self.st, self.streamed) != snap:
+                    continue
+                if not self.streamed:
+                    self.mode = "text"
+                    out.append(self._close() + NC_CALL + self.name + NC_ARGS + self.body)
+                    self.body = ""
+                    break
+                if self.st == "astr":
+                    out.append('"' + ARG_VAL_END)
+                if self.st != "done":
+                    out.append(CALL_END)
+                self.mode = "text"
+                self.body = ""
+                break
+            if rest:
+                out.append(rest)
+            break
+        return "".join(out)
 
     def _stream(self, final: bool = False) -> str:
         b, out = self.body, []
@@ -2379,16 +2465,34 @@ class NemoChonkRewriter:
                     continue
                 try:
                     v, e = dec.raw_decode(b, self.sp)
+                except json.JSONDecodeError as err:
+                    if self._json_incomplete(b, self.sp, err, final):
+                        break
+                    fixed = self._close_lists(b, err.pos, final)
+                    if fixed == "":
+                        break                  # the call has not ended yet
+                    if fixed is not None:
+                        b = self.body = fixed
+                        continue
+                    self.st = "broken"
+                    continue
                 except ValueError:
-                    break
+                    self.st = "broken"
+                    continue
                 # Containers ([...], {...}) are self-delimited once raw_decode succeeds; primitives (numbers,
                 # booleans, null) wait for a delimiter unless the stream has ended (final=True).
                 if b[self.sp] not in "[{":
                     j = e
                     while j < len(b) and b[j] in self._WS:
                         j += 1
-                    if not final and (j >= len(b) or (b[j] not in ",}" and not b[j:].startswith(NC_CALL))):
+                    if not final and j >= len(b):
                         break
+                    if j < len(b) and b[j] not in ",}" and not b[j:].startswith(NC_CALL):
+                        if not final and (NC_CALL.startswith(b[j:]) or
+                                          (j == e and b[self.sp] in "-0123456789" and b[j] in ".eE")):
+                            break
+                        self.st = "broken"
+                        continue
                 out.append(self._open_call() + head + json.dumps(v, ensure_ascii=False).replace("<", "\\u003c") + ARG_VAL_END)
                 self.sp, self.st = e, "akey"
             elif self.st == "astr":
